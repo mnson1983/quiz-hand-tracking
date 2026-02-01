@@ -1,0 +1,7 @@
+{
+  "name": "Classroom Quiz System",
+  "description": "A modern, professional classroom quiz platform with teacher controls, student view, and text-based exam parsing.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
