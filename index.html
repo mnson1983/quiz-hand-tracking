@@ -4,31 +4,37 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Classroom Quiz System</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <title>Gesture Quiz Pro - Single File Edition</title>
     
-    <!-- MediaPipe Libraries -->
+    <!-- Libraries -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- MediaPipe -->
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
     
-    <!-- Document Parsing Libraries -->
+    <!-- Doc Parsing -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.4.21/mammoth.browser.min.js"></script>
     <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&display=swap" rel="stylesheet">
     
     <style>
-        body {
-            font-family: 'Inter', 'Segoe UI', Roboto, sans-serif;
-        }
-        .locked-card {
-            filter: grayscale(1) opacity(0.6);
-            pointer-events: none;
-            cursor: not-allowed;
-        }
-        /* Lật ngược video để giống soi gương */
-        .mirror-video {
-            transform: scaleX(-1);
-        }
+        body { font-family: 'Inter', sans-serif; }
+        .mirror-video { transform: scaleX(-1); }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        .animate-fadeIn { animation: fadeIn 0.4s ease-out forwards; }
+        @keyframes pop { 0% { transform: scale(0.5); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+        .animate-pop { animation: pop 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+        @keyframes spin-slow { from { transform: translate(-50%, -50%) rotate(0deg); } to { transform: translate(-50%, -50%) rotate(360deg); } }
+        .animate-spin-slow { animation: spin-slow 8s linear infinite; }
+        @keyframes shimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+        .animate-shimmer { animation: shimmer 2s infinite linear; }
+        @keyframes bounce-slow { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, -15px); } }
+        .animate-bounce-slow { animation: bounce-slow 3s infinite ease-in-out; }
     </style>
 <script type="importmap">
 {
@@ -39,10 +45,469 @@
   }
 }
 </script>
-<link rel="stylesheet" href="/index.css">
 </head>
 <body class="bg-slate-50 overflow-hidden">
     <div id="root"></div>
-<script type="module" src="/index.tsx"></script>
+
+    <script type="text/babel" data-presets="react,typescript">
+        const { useState, useEffect, useRef, useCallback } = React;
+
+        // --- UTILS & PARSER ---
+        const shuffleArray = (array) => {
+            const newArr = [...array];
+            for (let i = newArr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [newArr[i], newArr[j]] = [newArr[j], newArr[i]];
+            }
+            return newArr;
+        };
+
+        const randomizeQuizData = (data) => {
+            const shuffledQuestions = shuffleArray(data.questions).map((q) => {
+                const correctAnswerText = q.options[q.answer];
+                const optionTexts = Object.values(q.options);
+                const shuffledTexts = shuffleArray(optionTexts);
+                const newOptions = {
+                    A: shuffledTexts[0],
+                    B: shuffledTexts[1],
+                    C: shuffledTexts[2],
+                    D: shuffledTexts[3],
+                };
+                const newAnswerKey = Object.keys(newOptions).find(key => newOptions[key] === correctAnswerText) || "A";
+                return { ...q, options: newOptions, answer: newAnswerKey };
+            });
+            return { ...data, questions: shuffledQuestions };
+        };
+
+        const parseQuizFile = (content) => {
+            const lines = content.split('\n').map(line => line.trim()).filter(line => line.length > 0);
+            const meta = { subject: '', grade: '', skill: '' };
+            const questions = [];
+            let currentQuestion = null;
+
+            lines.forEach(line => {
+                if (line.startsWith('SUBJECT:')) meta.subject = line.replace('SUBJECT:', '').trim();
+                if (line.startsWith('GRADE:')) meta.grade = line.replace('GRADE:', '').trim();
+                if (line.startsWith('SKILL:')) meta.skill = line.replace('SKILL:', '').trim();
+                if (line.startsWith('QUESTION:')) {
+                    if (currentQuestion) questions.push(currentQuestion);
+                    currentQuestion = { text: line.replace('QUESTION:', '').trim(), options: { A: '', B: '', C: '', D: '' }, answer: '' };
+                }
+                if (currentQuestion) {
+                    if (line.startsWith('A:')) currentQuestion.options.A = line.replace('A:', '').trim();
+                    if (line.startsWith('B:')) currentQuestion.options.B = line.replace('B:', '').trim();
+                    if (line.startsWith('C:')) currentQuestion.options.C = line.replace('C:', '').trim();
+                    if (line.startsWith('D:')) currentQuestion.options.D = line.replace('D:', '').trim();
+                    if (line.startsWith('ANSWER:')) currentQuestion.answer = line.replace('ANSWER:', '').trim();
+                }
+            });
+            if (currentQuestion) questions.push(currentQuestion);
+            return { meta, questions };
+        };
+
+        // --- COMPONENTS ---
+        const Sidebar = ({ meta, totalQuestions, currentIdx, isStarted, isPaused, isLocked, isCameraOn, onFileUpload, onStart, onPause, onNext, onLock, onReset, onToggleCamera, onDownloadSample }) => {
+            const [showDownloadMenu, setShowDownloadMenu] = useState(false);
+            return (
+                <aside className="w-1/4 bg-slate-900 text-white flex flex-col h-full border-r border-slate-700 shadow-xl z-10">
+                    <div className="p-8 border-b border-slate-800">
+                        <h1 className="text-2xl font-bold text-indigo-400 mb-1">Teacher Panel</h1>
+                        <p className="text-slate-400 text-xs">Gesture Quiz Pro v1.0</p>
+                    </div>
+                    <div className="p-6 flex-grow space-y-6 overflow-y-auto">
+                        <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700">
+                            <h2 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Thông tin đề thi</h2>
+                            <div className="space-y-2 text-xs">
+                                <div className="flex justify-between"><span className="text-slate-400">Môn:</span><span>{meta.subject || '-'}</span></div>
+                                <div className="flex justify-between"><span className="text-slate-400">Lớp:</span><span>{meta.grade || '-'}</span></div>
+                                <div className="flex justify-between pt-2 border-t border-slate-700 mt-2">
+                                    <span className="text-slate-400">Tiến độ:</span>
+                                    <span className="font-bold text-emerald-400">{isStarted ? `${currentIdx + 1}/${totalQuestions}` : `0/${totalQuestions}`}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="space-y-3">
+                            <label className="block w-full px-4 py-3 bg-slate-700 hover:bg-slate-600 rounded-lg cursor-pointer transition-colors text-xs font-bold text-center">
+                                Chọn file đề (.txt, .docx, .xlsx)
+                                <input type="file" accept=".txt,.docx,.xlsx" onChange={onFileUpload} className="hidden" />
+                            </label>
+                            <button onClick={onStart} disabled={totalQuestions === 0} className={`w-full py-3 rounded-lg font-bold text-xs ${isStarted ? 'bg-indigo-600/20 text-indigo-400' : 'bg-indigo-600 hover:bg-indigo-500 text-white'} disabled:opacity-50`}>Bắt đầu</button>
+                            <div className="grid grid-cols-2 gap-2">
+                                <button onClick={onPause} disabled={!isStarted} className="w-full py-3 bg-slate-700 hover:bg-slate-600 text-white rounded-lg font-bold text-xs disabled:opacity-50">{isPaused ? 'Tiếp tục' : 'Tạm dừng'}</button>
+                                <button onClick={onNext} disabled={!isStarted || currentIdx >= totalQuestions - 1} className="w-full py-3 bg-slate-700 hover:bg-slate-600 text-white rounded-lg font-bold text-xs disabled:opacity-50">Câu tiếp</button>
+                            </div>
+                            <button onClick={onLock} disabled={!isStarted} className={`w-full py-3 rounded-lg font-bold text-xs ${isLocked ? 'bg-rose-600' : 'bg-slate-700'}`}>{isLocked ? 'Mở đáp án' : 'Khóa đáp án'}</button>
+                            <button onClick={onToggleCamera} className={`w-full py-3 rounded-lg font-bold text-xs ${isCameraOn ? 'bg-teal-600' : 'bg-slate-700'}`}>{isCameraOn ? 'Tắt Camera' : 'Bật Camera'}</button>
+                            
+                            <div className="relative pt-2">
+                                <button onClick={() => setShowDownloadMenu(!showDownloadMenu)} className="w-full py-3 bg-indigo-600/10 text-indigo-400 border border-indigo-500/30 rounded-lg font-bold text-xs">Tải đề mẫu</button>
+                                {showDownloadMenu && (
+                                    <div className="absolute bottom-full left-0 w-full mb-2 bg-slate-800 border border-slate-700 rounded-lg shadow-2xl overflow-hidden z-50">
+                                        <button onClick={() => { onDownloadSample('txt'); setShowDownloadMenu(false); }} className="w-full px-4 py-3 text-left hover:bg-slate-700 text-[10px] border-b border-slate-700">File TXT</button>
+                                        <button onClick={() => { onDownloadSample('docx'); setShowDownloadMenu(false); }} className="w-full px-4 py-3 text-left hover:bg-slate-700 text-[10px] border-b border-slate-700">File Word</button>
+                                        <button onClick={() => { onDownloadSample('xlsx'); setShowDownloadMenu(false); }} className="w-full px-4 py-3 text-left hover:bg-slate-700 text-[10px]">File Excel</button>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+            );
+        };
+
+        const AnswerCard = ({ letter, text, isLocked, isSelected, isHovered, progress, onSelect, isCorrect }) => {
+            const fontSize = text.length > 80 ? 'text-[10px]' : text.length > 40 ? 'text-xs' : 'text-base lg:text-lg';
+            return (
+                <div className="w-full flex items-center justify-center p-1">
+                    <button onClick={onSelect} disabled={isLocked && !isSelected} className={`relative w-full max-w-[320px] min-h-[120px] aspect-[16/10] flex flex-col items-center justify-center p-5 rounded-[2.5rem] border-[4px] transition-all duration-500 ${isLocked ? (isSelected ? (isCorrect ? 'bg-emerald-600 border-emerald-400 text-white' : 'bg-rose-600 border-rose-400 text-white') : (isCorrect ? 'bg-emerald-100 border-emerald-500 text-emerald-900 shadow-lg' : 'bg-slate-100 border-slate-200 text-slate-300 opacity-50 grayscale')) : isSelected ? 'bg-indigo-600 border-indigo-400 text-white shadow-xl scale-105 z-20' : isHovered ? 'bg-indigo-50 border-indigo-300 shadow-lg -translate-y-1' : 'bg-white border-transparent shadow-sm text-slate-800'}`}>
+                        {isHovered && !isLocked && !isSelected && (
+                            <div className="absolute top-0 left-0 w-full h-2 overflow-hidden rounded-t-[2rem]"><div className="h-full bg-indigo-400 transition-all ease-linear" style={{ width: `${progress * 100}%` }}></div></div>
+                        )}
+                        <div className={`w-10 h-10 flex items-center justify-center text-lg font-black rounded-lg mb-2 ${isLocked && !isSelected && !isCorrect ? 'bg-slate-200 text-slate-400' : isSelected || isCorrect ? 'bg-white text-indigo-600 shadow-lg' : 'bg-indigo-600 text-white'}`}>{letter}</div>
+                        <span className={`font-bold text-center leading-tight line-clamp-4 px-2 ${fontSize}`}>{text}</span>
+                        {(isSelected || (isCorrect && isLocked)) && (
+                            <div className={`absolute -top-2 -right-2 w-8 h-8 bg-white rounded-full flex items-center justify-center shadow-lg border-2 ${isSelected ? 'border-indigo-500' : 'border-emerald-500'} animate-pop`}><span className="text-lg">{isCorrect ? '✅' : '❌'}</span></div>
+                        )}
+                    </button>
+                </div>
+            );
+        };
+
+        const StudentView = (props) => {
+            const { currentQuestion, isStarted, isLocked, isCameraOn, cameraError, videoRef, handPos, selectionProgress, currentHoverZone, selectedAnswer, cooldown, onManualSelect, calibrationStatus, calibrationProgress, timerValue, timerType, showResult, isFinished, correctCount, totalQuestions } = props;
+
+            if (isFinished) {
+                const percentage = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
+                return (
+                    <main className="w-3/4 h-full flex items-center justify-center bg-indigo-700 relative overflow-hidden">
+                        <div className="z-10 text-center p-12 w-full max-w-xl bg-white rounded-[4rem] shadow-2xl border animate-pop relative">
+                            <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-32 h-32 bg-white rounded-full shadow-2xl flex items-center justify-center border-8 border-indigo-700 animate-bounce-slow"><span className="text-6xl">🏆</span></div>
+                            <h2 className="text-4xl font-black text-slate-900 mt-10 mb-6 uppercase">KẾT QUẢ</h2>
+                            <div className="grid grid-cols-2 gap-4 mb-8">
+                                <div className="bg-slate-50 p-6 rounded-[2rem]">
+                                    <span className="text-[10px] font-black uppercase text-slate-400">Đúng</span>
+                                    <div className="text-4xl font-black text-emerald-500">{correctCount}/{totalQuestions}</div>
+                                </div>
+                                <div className="bg-slate-50 p-6 rounded-[2rem]">
+                                    <span className="text-[10px] font-black uppercase text-slate-400">Tỷ lệ</span>
+                                    <div className="text-4xl font-black text-indigo-600">{percentage}%</div>
+                                </div>
+                            </div>
+                            <div className="w-full h-4 bg-slate-100 rounded-full overflow-hidden mb-8"><div className="h-full bg-indigo-500" style={{width: `${percentage}%`}}></div></div>
+                            <p className="text-slate-400 text-xs font-bold">Kỳ thi đã kết thúc. Cảm ơn bạn!</p>
+                        </div>
+                    </main>
+                );
+            }
+
+            if (!isStarted || !currentQuestion) {
+                return (
+                    <main className="w-3/4 h-full flex items-center justify-center bg-slate-100">
+                        <div className="text-center p-10 bg-white rounded-3xl shadow-xl max-w-sm">
+                            <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto mb-6"><span className="text-4xl animate-pulse">🚀</span></div>
+                            <h2 className="text-2xl font-black text-slate-800 mb-2">Sẵn sàng?</h2>
+                            <p className="text-slate-500 text-sm">Vui lòng tải file đề và nhấn Bắt đầu.</p>
+                        </div>
+                    </main>
+                );
+            }
+
+            const isCorrect = selectedAnswer === currentQuestion.answer;
+            const timerMax = timerType === 'thinking' ? 30 : 5;
+            const progressWidth = `${(timerValue / timerMax) * 100}%`;
+
+            return (
+                <main className="w-3/4 h-full flex flex-col bg-slate-50 overflow-hidden relative">
+                    <div className="absolute top-0 left-0 w-full h-2 bg-slate-200 z-[70]">
+                        <div className={`h-full transition-all duration-1000 ease-linear ${timerValue <= 5 ? 'bg-rose-500' : 'bg-indigo-500'}`} style={{ width: progressWidth }}></div>
+                    </div>
+
+                    {showResult && (
+                        <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-md animate-fadeIn">
+                            <div className={`p-10 rounded-[3rem] shadow-2xl border-8 ${isCorrect ? 'bg-emerald-500 border-emerald-400' : 'bg-rose-500 border-rose-400'} text-white text-center animate-pop`}>
+                                <div className="text-7xl mb-2">{isCorrect ? '✨' : '❌'}</div>
+                                <h2 className="text-4xl font-black uppercase">{isCorrect ? 'Chính xác!' : 'Sai rồi!'}</h2>
+                                <p className="font-bold opacity-90">{isCorrect ? 'Làm tốt lắm!' : `Đáp án đúng là: ${currentQuestion.answer}`}</p>
+                                <div className="mt-4 text-3xl font-black">{timerValue}</div>
+                            </div>
+                        </div>
+                    )}
+
+                    <section className="p-8 z-20 flex justify-center">
+                        <div className="w-full max-w-4xl bg-white/95 border p-6 rounded-[2.5rem] shadow-xl text-center">
+                            <span className="text-[10px] font-black text-indigo-600 tracking-widest uppercase mb-2 block">CÂU HỎI TRỰC TUYẾN</span>
+                            <h3 className="text-2xl font-black text-slate-900 leading-snug">{currentQuestion.text}</h3>
+                        </div>
+                    </section>
+
+                    <section className="flex-grow relative px-10 pb-10 z-10">
+                        <div className="w-full h-full grid grid-cols-2 grid-rows-2 gap-x-12 gap-y-10">
+                            {['A', 'B', 'C', 'D'].map(key => (
+                                <div key={key} className={`w-full h-full flex ${key==='A'?'justify-start self-start':key==='B'?'justify-end self-start':key==='C'?'justify-start self-end':'justify-end self-end'}`}>
+                                    <AnswerCard letter={key} text={currentQuestion.options[key]} isLocked={isLocked} isSelected={selectedAnswer === key} isHovered={currentHoverZone === key && !cooldown && !selectedAnswer} progress={currentHoverZone === key ? selectionProgress : 0} onSelect={() => onManualSelect(key)} isCorrect={showResult && currentQuestion.answer === key} />
+                                </div>
+                            ))}
+
+                            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+                                <div className={`relative w-[240px] h-[240px] md:w-[308px] md:h-[308px] lg:w-[360px] lg:h-[360px] rounded-full border-[10px] border-white shadow-2xl overflow-hidden bg-slate-900 pointer-events-auto transition-all duration-500 ${calibrationStatus === 'calibrating' ? 'scale-105 ring-4 ring-indigo-400' : ''}`}>
+                                    <video ref={videoRef} autoPlay muted playsInline className={`w-full h-full object-cover mirror-video transition-opacity duration-700 ${isCameraOn && !cameraError ? 'opacity-100' : 'opacity-0'}`} />
+                                    {cameraError && (
+                                        <div className="absolute inset-0 z-[55] bg-slate-900 flex flex-col items-center justify-center p-6 text-center text-white">
+                                            <div className="text-3xl mb-2">⚠️</div>
+                                            <h4 className="text-[10px] font-black uppercase mb-1">Lỗi Camera</h4>
+                                            <p className="text-[8px] opacity-70 leading-relaxed">{cameraError}</p>
+                                        </div>
+                                    )}
+                                    {isCameraOn && !cameraError && calibrationStatus === 'calibrating' && (
+                                        <div className="absolute inset-0 z-50 bg-slate-900/60 flex flex-col items-center justify-center text-white p-6 text-center animate-fadeIn">
+                                            <div className="mb-4 text-2xl animate-pulse">✋</div>
+                                            <h4 className="text-sm font-black uppercase tracking-widest mb-1">Hiệu chuẩn</h4>
+                                            <div className="w-full max-w-[100px] h-1 bg-white/20 rounded-full overflow-hidden"><div className="h-full bg-indigo-500" style={{ width: `${calibrationProgress * 100}%` }}></div></div>
+                                        </div>
+                                    )}
+                                    {isCameraOn && !cameraError && handPos.active && calibrationStatus === 'done' && !isLocked && (
+                                        <div className="absolute z-30 pointer-events-none" style={{ left: `${handPos.x * 100}%`, top: `${handPos.y * 100}%`, transform: 'translate(-50%, -50%)' }}>
+                                            <div className="relative w-10 h-10 flex items-center justify-center">
+                                                <svg className="w-full h-full -rotate-90"><circle cx="20" cy="20" r="16" fill="none" stroke="white" strokeWidth="4" strokeDasharray="100.5" strokeDashoffset={100.5 - (selectionProgress * 100.5)} strokeLinecap="round" /></svg>
+                                                <div className="absolute w-2.5 h-2.5 bg-indigo-500 rounded-full border-2 border-white"></div>
+                                            </div>
+                                        </div>
+                                    )}
+                                    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40">
+                                        <div className="px-3 py-1 bg-indigo-600/90 text-[8px] font-black text-white rounded-full uppercase tracking-tighter shadow-xl">
+                                            {isLocked ? 'ĐÃ KHÓA' : calibrationStatus === 'calibrating' ? 'HIỆU CHUẨN...' : cooldown ? 'CHỜ...' : 'NHẬN CỬ CHỈ'}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                </main>
+            );
+        };
+
+        // --- MAIN APP ---
+        const App = () => {
+            const [quizData, setQuizData] = useState(null);
+            const [currentIdx, setCurrentIdx] = useState(0);
+            const [isStarted, setIsStarted] = useState(false);
+            const [isPaused, setIsPaused] = useState(false);
+            const [isLocked, setIsLocked] = useState(false);
+            const [isCameraOn, setIsCameraOn] = useState(false);
+            const [cameraError, setCameraError] = useState(null);
+            const [isFinished, setIsFinished] = useState(false);
+            const [correctCount, setCorrectCount] = useState(0);
+            const [calibrationStatus, setCalibrationStatus] = useState('none');
+            const [calibrationProgress, setCalibrationProgress] = useState(0);
+            const [handOffset, setHandOffset] = useState({ x: 0, y: 0 });
+            const [handPos, setHandPos] = useState({ x: 0, y: 0, active: false });
+            const [selectionProgress, setSelectionProgress] = useState(0);
+            const [currentHoverZone, setCurrentHoverZone] = useState(null);
+            const [selectedAnswer, setSelectedAnswer] = useState(null);
+            const [cooldown, setCooldown] = useState(false);
+            const [timeLeft, setTimeLeft] = useState(0);
+            const [timerType, setTimerType] = useState('none');
+            const [showResult, setShowResult] = useState(false);
+
+            const videoRef = useRef(null);
+            const handsRef = useRef(null);
+            const cameraRef = useRef(null);
+            const hoverStartTimeRef = useRef(null);
+            const lastFrameTimeRef = useRef(0);
+            const timerIntervalRef = useRef(null);
+            const calibrationSamples = useRef([]);
+
+            const stateRef = useRef({});
+            useEffect(() => {
+                stateRef.current = { cooldown, isLocked, isStarted, isPaused, currentHoverZone, quizData, currentIdx, calibrationStatus, calibrationProgress, selectedAnswer, timerType, timeLeft, handOffset, correctCount, isFinished };
+            }, [cooldown, isLocked, isStarted, isPaused, currentHoverZone, quizData, currentIdx, calibrationStatus, calibrationProgress, selectedAnswer, timerType, timeLeft, handOffset, correctCount, isFinished]);
+
+            const nextQuestion = useCallback(() => {
+                if (quizData && currentIdx < quizData.questions.length - 1) {
+                    setCurrentIdx(prev => prev + 1);
+                    setIsLocked(false); setSelectedAnswer(null); setSelectionProgress(0); setShowResult(false);
+                    setTimerType('thinking'); setTimeLeft(30);
+                } else {
+                    setIsStarted(false); setIsFinished(true); setTimerType('none');
+                }
+            }, [quizData, currentIdx]);
+
+            const handleAutoLock = useCallback(() => {
+                const { selectedAnswer, quizData, currentIdx } = stateRef.current;
+                setIsLocked(true);
+                setTimeout(() => {
+                    if (!quizData) return;
+                    if (selectedAnswer === quizData.questions[currentIdx].answer) setCorrectCount(prev => prev + 1);
+                    setShowResult(true); setTimerType('advancing'); setTimeLeft(5);
+                }, 300);
+            }, []);
+
+            useEffect(() => {
+                if (isPaused || !isStarted || timerType === 'none') {
+                    if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+                    return;
+                }
+                timerIntervalRef.current = setInterval(() => {
+                    setTimeLeft(prev => {
+                        if (prev <= 1) {
+                            if (timerType === 'thinking' || timerType === 'locking') handleAutoLock();
+                            else if (timerType === 'advancing') nextQuestion();
+                            return 0;
+                        }
+                        return prev - 1;
+                    });
+                }, 1000);
+                return () => clearInterval(timerIntervalRef.current);
+            }, [isPaused, isStarted, timerType, handleAutoLock, nextQuestion]);
+
+            const onResults = useCallback((results) => {
+                const { isLocked, isStarted, isPaused, currentHoverZone: prevZone, calibrationStatus: calStatus, calibrationProgress: calProg, handOffset: currentOffset, isFinished: fin } = stateRef.current;
+                const now = Date.now();
+                const deltaTime = lastFrameTimeRef.current ? (now - lastFrameTimeRef.current) / 1000 : 0;
+                lastFrameTimeRef.current = now;
+                const hasHand = results.multiHandLandmarks && results.multiHandLandmarks.length > 0;
+
+                if (calStatus === 'calibrating') {
+                    if (hasHand) {
+                        const landmarks = results.multiHandLandmarks[0];
+                        const center = landmarks[9];
+                        const rawX = 1 - center.x; const rawY = center.y;
+                        if (rawX > 0.3 && rawX < 0.7 && rawY > 0.3 && rawY < 0.7) {
+                            const nextProg = Math.min(calProg + deltaTime / 3, 1);
+                            setCalibrationProgress(nextProg);
+                            calibrationSamples.current.push({ x: rawX, y: rawY });
+                            if (nextProg >= 1) {
+                                const avgX = calibrationSamples.current.reduce((a, b) => a + b.x, 0) / calibrationSamples.current.length;
+                                const avgY = calibrationSamples.current.reduce((a, b) => a + b.y, 0) / calibrationSamples.current.length;
+                                setHandOffset({ x: avgX - 0.5, y: avgY - 0.5 });
+                                setCalibrationStatus('done');
+                                calibrationSamples.current = [];
+                            }
+                        }
+                    } else setCalibrationProgress(p => Math.max(p - deltaTime / 2, 0));
+                    return;
+                }
+
+                if (!hasHand) {
+                    setHandPos(p => ({ ...p, active: false }));
+                    setCurrentHoverZone(null); setSelectionProgress(0); hoverStartTimeRef.current = null;
+                    return;
+                }
+
+                const landmarks = results.multiHandLandmarks[0];
+                const indexTip = landmarks[8];
+                const x = (1 - indexTip.x) - currentOffset.x; const y = indexTip.y - currentOffset.y;
+                setHandPos({ x, y, active: true });
+
+                if (stateRef.current.cooldown || isLocked || !isStarted || isPaused || calStatus !== 'done' || fin) {
+                    setSelectionProgress(0); return;
+                }
+
+                let zone = null;
+                if (x < 0.5 && y < 0.5) zone = 'A';
+                else if (x >= 0.5 && y < 0.5) zone = 'B';
+                else if (x < 0.5 && y >= 0.5) zone = 'C';
+                else if (x >= 0.5 && y >= 0.5) zone = 'D';
+
+                if (zone !== prevZone) {
+                    setCurrentHoverZone(zone); hoverStartTimeRef.current = now; setSelectionProgress(0);
+                } else if (zone) {
+                    const elapsed = now - (hoverStartTimeRef.current || now);
+                    const progress = Math.min(elapsed / 1500, 1);
+                    setSelectionProgress(progress);
+                    if (progress >= 1) {
+                        handleSelectAnswer(zone);
+                        setCooldown(true); setTimeout(() => setCooldown(false), 1000);
+                    }
+                }
+            }, []);
+
+            const handleSelectAnswer = useCallback((zone) => {
+                if (stateRef.current.isLocked || stateRef.current.isFinished) return;
+                setSelectedAnswer(zone); setTimerType('locking'); setTimeLeft(5); setSelectionProgress(0);
+            }, []);
+
+            useEffect(() => {
+                const hands = new window.Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+                hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.5 });
+                hands.onResults(onResults);
+                handsRef.current = hands;
+                return () => hands.close();
+            }, [onResults]);
+
+            const handleFileUpload = async (e) => {
+                const file = e.target.files?.[0]; if (!file) return;
+                const extension = file.name.split('.').pop().toLowerCase();
+                try {
+                    if (extension === 'txt') {
+                        const reader = new FileReader();
+                        reader.onload = (event) => {
+                            const parsed = parseQuizFile(event.target.result);
+                            setQuizData(randomizeQuizData(parsed)); handleReset();
+                        };
+                        reader.readAsText(file);
+                    } else if (extension === 'docx') {
+                        const reader = new FileReader();
+                        reader.onload = async (event) => {
+                            const result = await mammoth.extractRawText({ arrayBuffer: event.target.result });
+                            const parsed = parseQuizFile(result.value);
+                            setQuizData(randomizeQuizData(parsed)); handleReset();
+                        };
+                        reader.readAsArrayBuffer(file);
+                    } else if (extension === 'xlsx') {
+                        const reader = new FileReader();
+                        reader.onload = (event) => {
+                            const workbook = XLSX.read(new Uint8Array(event.target.result), { type: 'array' });
+                            const csv = XLSX.utils.sheet_to_csv(workbook.Sheets[workbook.SheetNames[0]], { FS: '\n', RS: '\n' });
+                            const parsed = parseQuizFile(csv);
+                            setQuizData(randomizeQuizData(parsed)); handleReset();
+                        };
+                        reader.readAsArrayBuffer(file);
+                    }
+                } catch (err) { alert("Lỗi xử lý file."); }
+            };
+
+            const toggleCamera = async () => {
+                setCameraError(null);
+                if (!isCameraOn) {
+                    try {
+                        cameraRef.current = new window.Camera(videoRef.current, {
+                            onFrame: async () => { if (handsRef.current) await handsRef.current.send({ image: videoRef.current }); },
+                            width: 1280, height: 720
+                        });
+                        await cameraRef.current.start().catch(err => {
+                            if (err.name === 'NotAllowedError') setCameraError("Cần quyền camera.");
+                            else setCameraError("Lỗi kết nối.");
+                            throw err;
+                        });
+                        setIsCameraOn(true); setCalibrationStatus('calibrating'); setCalibrationProgress(0); setHandOffset({ x: 0, y: 0 }); calibrationSamples.current = [];
+                    } catch (err) { setIsCameraOn(false); }
+                } else {
+                    if (cameraRef.current) await cameraRef.current.stop();
+                    setIsCameraOn(false); setCalibrationStatus('none');
+                }
+            };
+
+            const handleReset = () => {
+                setIsStarted(false); setIsPaused(false); setIsFinished(false); setCorrectCount(0);
+                setCurrentIdx(0); setIsLocked(false); setSelectedAnswer(null); setHandPos({ x: 0, y: 0, active: false });
+                setSelectionProgress(0); setCurrentHoverZone(null); setTimerType('none'); setShowResult(false);
+            };
+
+            return (
+                <div className="flex h-screen w-full overflow-hidden">
+                    <Sidebar meta={quizData?.meta || {}} totalQuestions={quizData?.questions.length || 0} currentIdx={currentIdx} isStarted={isStarted} isPaused={isPaused} isLocked={isLocked} isCameraOn={isCameraOn} onFileUpload={handleFileUpload} onStart={() => { if(quizData){handleReset(); setIsStarted(true); setTimerType('thinking'); setTimeLeft(30);} }} onPause={() => setIsPaused(p=>!p)} onNext={nextQuestion} onLock={() => setIsLocked(l=>!l)} onReset={handleReset} onToggleCamera={toggleCamera} onDownloadSample={(f) => {
+                        const sample = "SUBJECT: Công nghệ\nGRADE: Chuyên sâu\nSKILL: Cử chỉ\n#Q\nQUESTION: MediaPipe là của ai?\nA: Facebook\nB: Google\nC: Microsoft\nD: OpenAI\nANSWER: B";
+                        const blob = new Blob([sample], { type: 'text/plain' });
+                        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `sample.${f}`; a.click();
+                    }} />
+                    <StudentView {...stateRef.current} cameraError={cameraError} videoRef={videoRef} handPos={handPos} selectionProgress={selectionProgress} currentHoverZone={currentHoverZone} selectedAnswer={selectedAnswer} cooldown={cooldown} onManualSelect={handleSelectAnswer} showResult={showResult} totalQuestions={quizData?.questions.length || 0} currentQuestion={quizData?.questions[currentIdx]} />
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
 </body>
 </html>
