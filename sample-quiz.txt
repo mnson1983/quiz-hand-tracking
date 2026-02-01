@@ -1,0 +1,32 @@
+#META
+SUBJECT: Kỹ năng Công nghệ
+GRADE: Chuyên sâu
+SKILL: Điều khiển bằng Cử chỉ (Gesture Control)
+#Q
+QUESTION: MediaPipe là thư viện của hãng nào phát triển?
+A: Facebook (Meta)
+B: Google
+C: Microsoft
+D: OpenAI
+ANSWER: B
+#Q
+QUESTION: Tọa độ (0,0) trong hệ tọa độ chuẩn hóa của MediaPipe Hands nằm ở đâu?
+A: Góc trên cùng bên trái
+B: Góc trên cùng bên phải
+C: Góc dưới cùng bên trái
+D: Chính giữa màn hình
+ANSWER: A
+#Q
+QUESTION: Để nhận diện cử chỉ tay với độ chính xác cao, tham số nào cần được ưu tiên?
+A: maxNumHands
+B: modelComplexity
+C: minDetectionConfidence
+D: runningMode
+ANSWER: C
+#Q
+QUESTION: "Mirroring" trong xử lý video camera có mục đích chính là gì?
+A: Làm video đẹp hơn
+B: Giúp người dùng dễ định vị bản thân (như soi gương)
+C: Giảm độ trễ (Latency)
+D: Tăng độ phân giải
+ANSWER: B
